@@ -18,7 +18,7 @@ const AI_PROVIDERS = [
         name: "NVIDIA",
         endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
         apiKey: NVIDIA_API_KEY,
-        model: "meta/llama-3.2-11b-vision-instruct",
+        model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
       }]
     : []),
 ];
@@ -1777,7 +1777,9 @@ chatForm.addEventListener("submit", async (e) => {
         ...chatHistory,
         { role: "user", content: question },
       ],
-      max_tokens: 300,
+      // Reasoning models spend part of the budget on hidden reasoning before
+      // emitting visible content, so keep enough headroom for the answer.
+      max_tokens: 1500,
       temperature: 0.35,
       top_p: 0.9,
       stream: true,
@@ -1851,7 +1853,9 @@ async function streamSummary() {
   try {
     const summary = await requestAi({
       messages: [{ role: "user", content: prompt }],
-      max_tokens: 400,
+      // Reasoning models spend part of the budget on hidden reasoning before
+      // emitting visible content, so keep enough headroom for 5 full bullets.
+      max_tokens: 2000,
       temperature: 0.6,
       top_p: 1,
       stream: true,
