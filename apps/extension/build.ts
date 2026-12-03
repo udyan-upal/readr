@@ -17,6 +17,8 @@ async function build() {
 
   const openRouterKey = process.env.OPENROUTER_API_KEY ?? "";
   const openRouterModel = process.env.OPENROUTER_MODEL ?? "";
+  const openRouterSummaryModel =
+    process.env.OPENROUTER_SUMMARY_MODEL ?? "nvidia/nemotron-3.5-lightning:free";
   const nvidiaKey = process.env.NVIDIA_API_KEY ?? "";
   const hasOpenRouter = Boolean(openRouterKey && openRouterModel);
 
@@ -51,6 +53,7 @@ async function build() {
     define: {
       __OPENROUTER_API_KEY__: JSON.stringify(openRouterKey),
       __OPENROUTER_MODEL__: JSON.stringify(openRouterModel),
+      __OPENROUTER_SUMMARY_MODEL__: JSON.stringify(openRouterSummaryModel),
       __NVIDIA_API_KEY__: JSON.stringify(nvidiaKey),
       __EDGE_TTS_API_URL__: JSON.stringify(edgeTtsUrl),
       __EDGE_TTS_API_TOKEN__: JSON.stringify(edgeTtsToken),

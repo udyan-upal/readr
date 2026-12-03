@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FaNotesMedical } from 'react-icons/fa'
+import AssistPanel from '@/components/AssistPanel'
 import { AuthPanel } from '@/components/AuthPanel'
 import { BrandLockup } from '@/components/BrandLockup'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -15,6 +16,7 @@ import { UserMenu } from '@/components/UserMenu'
 import { useAuthUser } from '@/hooks/useAuthUser'
 import { useTtsPlayer } from '@/hooks/useTtsPlayer'
 import { apiFetch } from '@/lib/api-fetch'
+import { extractPdfText } from '@/lib/extract-pdf-text'
 import { DEFAULT_VOICE } from '@/lib/voices'
 import type { OutlineItem, PageText, PdfNote, Word } from '@/types'
 
@@ -92,6 +94,7 @@ export default function Home() {
 	const [notesByPage, setNotesByPage] = useState<Record<number, PdfNote[]>>({})
 	const [allNotes, setAllNotes] = useState<PdfNote[]>([])
 	const [notesOpen, setNotesOpen] = useState(false)
+	const [assistOpen, setAssistOpen] = useState(false)
 	const [highlightNoteId, setHighlightNoteId] = useState<string | null>(null)
 	const [currentPdfPath, setCurrentPdfPath] = useState<string | null>(null)
 	const [deletingPath, setDeletingPath] = useState<string | null>(null)
@@ -135,6 +138,7 @@ export default function Home() {
 	const prevIsPlayingRef = useRef(false)
 	const prevEndedCountRef = useRef(0)
 	const pendingResumeRef = useRef<{ page: number; wordIndex: number } | null>(null)
+	const documentTextRef = useRef<{ key: string; promise: Promise<string> } | null>(null)
 
 	useEffect(() => {
 		currentPageRef.current = currentPage
@@ -301,6 +305,7 @@ export default function Home() {
 	const resetReader = useCallback(() => {
 		pendingAutoPageRef.current = null
 		pendingResumeRef.current = null
+		documentTextRef.current = null
 		restoreWordIndexRef.current = 0
 		prefetchKeyRef.current = ''
 		handledEndedCountRef.current = 0
@@ -316,7 +321,22 @@ export default function Home() {
 		setAllNotes([])
 		setHighlightNoteId(null)
 		setCurrentPdfPath(null)
+		setAssistOpen(false)
 	}, [tts])
+
+	const getDocumentText = useCallback(async (): Promise<string> => {
+		if (!file) return ''
+		const key = `${file.name}:${file.size}:${file.lastModified}`
+		if (documentTextRef.current?.key !== key) {
+			documentTextRef.current = { key, promise: extractPdfText(file) }
+		}
+		try {
+			return await documentTextRef.current.promise
+		} catch (err) {
+			documentTextRef.current = null
+			throw err
+		}
+	}, [file])
 
 	const handleFile = useCallback(
 		(f: File) => {
@@ -1110,10 +1130,40 @@ export default function Home() {
 						<span style={{ fontSize: 12, color: 'var(--danger)' }}>Save failed</span>
 					)}
 
+					<button
+						type="button"
+						onClick={() => {
+							setAssistOpen((o) => !o)
+							setNotesOpen(false)
+						}}
+						className={`btn-pill${assistOpen ? ' active' : ''}`}
+						aria-label="Toggle assist"
+						title="Assist"
+					>
+						<svg
+							width="15"
+							height="15"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="2.2"
+							strokeLinecap="round"
+							strokeLinejoin="round"
+							aria-hidden="true"
+						>
+							<rect x="3" y="4" width="18" height="16" rx="3" />
+							<path d="M15 4v16" />
+						</svg>
+						Assist
+					</button>
+
 					{currentPdfPath && (
 						<button
 							type="button"
-							onClick={() => setNotesOpen((o) => !o)}
+							onClick={() => {
+								setNotesOpen((o) => !o)
+								setAssistOpen(false)
+							}}
 							className={`btn-pill icon-only${notesOpen ? ' active' : ''}`}
 							aria-label="Toggle notes"
 							title="All notes"
@@ -1202,7 +1252,14 @@ export default function Home() {
 						onNoteDelete={currentPdfPath ? handleDeleteNote : undefined}
 					/>
 				</div>
-				{notesOpen && currentPdfPath && (
+				<AssistPanel
+					open={assistOpen}
+					storageKey={currentPdfPath ?? `local:${file.name}:${file.size}:${file.lastModified}`}
+					title={file.name.replace(/\.pdf$/i, '')}
+					getDocumentText={getDocumentText}
+					onClose={() => setAssistOpen(false)}
+				/>
+				{!assistOpen && notesOpen && currentPdfPath && (
 					<NotesPanel
 						notes={allNotes}
 						currentPage={currentPage}

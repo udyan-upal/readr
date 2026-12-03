@@ -1,8 +1,9 @@
 import { buildProgressiveChunks, TtsBuffer } from "./tts-buffer.mjs";
 
-/* global __OPENROUTER_API_KEY__, __OPENROUTER_MODEL__, __NVIDIA_API_KEY__ */
+/* global __OPENROUTER_API_KEY__, __OPENROUTER_MODEL__, __OPENROUTER_SUMMARY_MODEL__, __NVIDIA_API_KEY__ */
 const OPENROUTER_API_KEY = __OPENROUTER_API_KEY__;
 const OPENROUTER_MODEL = __OPENROUTER_MODEL__;
+const OPENROUTER_SUMMARY_MODEL = __OPENROUTER_SUMMARY_MODEL__;
 const NVIDIA_API_KEY = __NVIDIA_API_KEY__;
 const AI_PROVIDERS = [
   ...(OPENROUTER_API_KEY && OPENROUTER_MODEL
@@ -11,6 +12,8 @@ const AI_PROVIDERS = [
         endpoint: "https://openrouter.ai/api/v1/chat/completions",
         apiKey: OPENROUTER_API_KEY,
         model: OPENROUTER_MODEL,
+        summaryModel: OPENROUTER_SUMMARY_MODEL,
+        summaryReasoning: { enabled: false },
       }]
     : []),
   ...(NVIDIA_API_KEY
@@ -18,7 +21,7 @@ const AI_PROVIDERS = [
         name: "NVIDIA",
         endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
         apiKey: NVIDIA_API_KEY,
-        model: "meta/llama-3.2-11b-vision-instruct",
+        model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
       }]
     : []),
 ];
@@ -1621,7 +1624,7 @@ function submitChatQuestion() {
   chatForm.requestSubmit();
 }
 
-async function requestAi(payload, handleResponse, signal) {
+async function requestAi(payload, handleResponse, signal, useSummaryConfig = false) {
   if (AI_PROVIDERS.length === 0) {
     throw new Error("No AI provider configured");
   }
@@ -1629,6 +1632,8 @@ async function requestAi(payload, handleResponse, signal) {
   let lastError;
   for (const [index, provider] of AI_PROVIDERS.entries()) {
     try {
+      const model = useSummaryConfig && provider.summaryModel ? provider.summaryModel : provider.model;
+      const reasoning = useSummaryConfig ? provider.summaryReasoning : null;
       const response = await fetch(provider.endpoint, {
         method: "POST",
         signal,
@@ -1637,7 +1642,11 @@ async function requestAi(payload, handleResponse, signal) {
           ...(payload.stream ? { "Accept": "text/event-stream" } : {}),
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ ...payload, model: provider.model }),
+        body: JSON.stringify({
+          ...payload,
+          model,
+          ...(reasoning ? { reasoning } : {}),
+        }),
       });
       if (!response.ok) throw new Error(`${provider.name} API error ${response.status}`);
       return await handleResponse(response);
@@ -1777,7 +1786,9 @@ chatForm.addEventListener("submit", async (e) => {
         ...chatHistory,
         { role: "user", content: question },
       ],
-      max_tokens: 300,
+      // Reasoning models spend part of the budget on hidden reasoning before
+      // emitting visible content, so keep enough headroom for the answer.
+      max_tokens: 3072,
       temperature: 0.35,
       top_p: 0.9,
       stream: true,
@@ -1842,8 +1853,11 @@ async function streamSummary() {
   updateSummaryUI();
 
   const prompt =
-    `Summarize the following article in exactly 5 bullet points using "•" as the bullet character. ` +
-    `Each bullet should be 1–2 sentences: substantive and informative, not just a headline. ` +
+    `Summarize the following article as exactly five bullet points. ` +
+    `Output exactly five lines. Each line must begin with "• ". ` +
+    `Each bullet must be 1–2 complete sentences (at most 35 words) and must not run into the next bullet. ` +
+    `Do not combine multiple bullets into one line. ` +
+    `Every bullet must be a complete sentence; never stop mid-sentence or mid-bullet. ` +
     `Cover the key idea, supporting detail, and any important nuance. Plain text only, no markdown, no headers.\n\n` +
     `Title: ${currentArticle.title}\n\n` +
     `${(currentArticle.textContent || "").slice(0, 7000)}`;
@@ -1851,14 +1865,16 @@ async function streamSummary() {
   try {
     const summary = await requestAi({
       messages: [{ role: "user", content: prompt }],
-      max_tokens: 400,
+      // Reasoning models spend part of the budget on hidden reasoning before
+      // emitting visible content, so keep enough headroom for 5 full bullets.
+      max_tokens: 4096,
       temperature: 0.6,
       top_p: 1,
       stream: true,
     }, (response) => {
       summaryText.textContent = "";
       return readAiStream(response, (text) => { summaryText.textContent = text; });
-    }, controller.signal);
+    }, controller.signal, true);
     if (controller.signal.aborted || articleKey !== getArticleKey()) return;
     summaryText.textContent = summary;
     if (articleKey) {
